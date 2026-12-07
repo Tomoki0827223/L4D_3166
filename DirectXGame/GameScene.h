@@ -3,31 +3,81 @@
 #include <memory>
 #include <vector>
 
-// 吸収できる能力の種類（必要に応じて増やしていく）
 enum class SkillType {
-	kNone,   // 通常ショットのみ
-	kSpread, // 拡散ショット例
-	kBeam,   // 高威力・貫通系の例
+	kNone,
+	kSpread,
+	kBeam,
 };
 
-struct Bullet {
-	float x = 0.0f;
-	float y = 0.0f;
-	float vx = 0.0f;
-	float vy = 0.0f;
-	float radius = 8.0f;
+enum class ViewMode {
+	kDepth,      // 奥行き（奥から手前）
+	kSideScroll, // 横スクロール（右から左）
+};
+
+enum class GamePhase {
+	kNormal, // 通常ウェーブ
+	kBoss,   // ボス戦フェーズ
+};
+
+enum class EnemyType {
+	kNormal,    // 通常（直進）
+	kWave,      // 波状移動（サインカーブで揺れる）
+	kFast,      // 高速型（小さめ・速め）
+	kEccentric, // 奇行種（enemy3：ワープ系）
+	kTank,      // 集団型（enemy4：集団でくねくね移動）
+};
+
+struct Bullet3D {
+	KamataEngine::Vector3 pos = {0.0f, 0.0f, 0.0f};
+	KamataEngine::Vector3 vel = {0.0f, 0.0f, 2.0f};
+	float radius = 1.2f;
 	bool isActive = true;
 	std::unique_ptr<KamataEngine::WorldTransform> worldTransform;
 };
 
-struct Enemy {
-	float x = 0.0f;
-	float y = 0.0f;
-	float vx = -3.0f;
-	float radius = 20.0f;
-	SkillType dropSkill = SkillType::kSpread; // 吸収したときに得られる能力
+struct EnemyBullet3D {
+	KamataEngine::Vector3 pos = {0.0f, 0.0f, 0.0f};
+	KamataEngine::Vector3 vel = {0.0f, 0.0f, -0.6f};
+	float radius = 1.1f;
 	bool isActive = true;
 	std::unique_ptr<KamataEngine::WorldTransform> worldTransform;
+};
+
+struct Enemy3D {
+	KamataEngine::Vector3 pos = {0.0f, 0.0f, 40.0f};
+	KamataEngine::Vector3 vel = {0.0f, 0.0f, -0.5f};
+	EnemyType type = EnemyType::kNormal;
+	int hp = 1;
+	int moveTimer = 0;
+	int actionTimer = 0;
+	float baseX = 0.0f;
+	float baseY = 0.0f;
+	float scale = 1.4f;
+	float radius = 2.0f;
+	SkillType dropSkill = SkillType::kSpread;
+	bool isActive = true;
+	std::unique_ptr<KamataEngine::WorldTransform> worldTransform;
+};
+
+struct Boss3D {
+	KamataEngine::Vector3 pos = {0.0f, 2.0f, 55.0f};
+	KamataEngine::Vector3 homePos = {0.0f, 2.0f, 32.0f};
+	int hp = 25;
+	int maxHp = 25;
+	int moveTimer = 0;
+	int shotTimer = 0;
+	float scale = 3.6f;
+	float radius = 4.2f;
+	bool isActive = false;
+	std::unique_ptr<KamataEngine::WorldTransform> worldTransform;
+};
+
+struct PlayerPopup {
+	int value = 0;
+	int timer = 0;
+	int maxTimer = 45;
+	float offsetY = -36.0f;
+	bool isExp = true; // true: 経験値, false: HP
 };
 
 class GameScene {
@@ -39,37 +89,101 @@ public:
 	void Update();
 	void Draw();
 
+	void SetDemoMode(bool isDemo) { isDemoMode_ = isDemo; }
+	bool IsGameOver() const { return hp_ <= 0; }
+	int GetScore() const { return score_; }
+
 private:
+	void UpdateViewMode();
 	void UpdatePlayer();
 	void FireShot();
 	void UpdateBullets();
 	void UpdateEnemies();
+	void StartBossPhase();
+	void UpdateBoss();
+	void FireBossShot();
+	void UpdateBossBullets();
 	void CheckAbsorbAndCollisions();
-	void SyncWorldTransform(KamataEngine::WorldTransform& wt, float x, float y, float scale = 1.0f);
+	void ApplyTransform(KamataEngine::WorldTransform& wt, const KamataEngine::Vector3& pos, float scale);
+
+	void GainExp(int amount);
+	void DrawNumberAt(float centerX, float topY, int value, float digitW, float digitH);
+	KamataEngine::Vector2 WorldToScreen(const KamataEngine::Vector3& worldPos);
 
 private:
-	// 自機パラメータ
-	float playerX_ = 200.0f;
-	float playerY_ = 360.0f;
-	float playerSpeed_ = 6.0f;
-	float playerRadius_ = 20.0f;
+	static const int kScoreDigits_ = 6; // 表示する最大桁数
+	uint32_t numberTexHandle_ = 0;
+	KamataEngine::Sprite* scoreSprites_[kScoreDigits_] = {nullptr};
+
+	// スコア下のHPバー・経験値バー（＋ボス戦中のボスHPバー）
+	uint32_t hpBgTexHandle_ = 0;    // HP.png（赤）
+	uint32_t hpFillTexHandle_ = 0;  // HPR.png（緑）
+	uint32_t expBgTexHandle_ = 0;   // exp.png（黄緑）
+	uint32_t expFillTexHandle_ = 0; // expR.png（青）
+
+	KamataEngine::Sprite* hpBarBg_ = nullptr;
+	KamataEngine::Sprite* hpBarFill_ = nullptr;
+	KamataEngine::Sprite* expBarBg_ = nullptr;
+	KamataEngine::Sprite* expBarFill_ = nullptr;
+	KamataEngine::Sprite* bossHpBarBg_ = nullptr;
+	KamataEngine::Sprite* bossHpBarFill_ = nullptr;
+
+	// プレイヤー上部のポップアップ用スプライト
+	static const int kPopupDigits_ = 4;
+	KamataEngine::Sprite* popupSprites_[kPopupDigits_] = {nullptr};
+	std::vector<PlayerPopup> popups_;
+
+	KamataEngine::Sprite* bgSprite1_ = nullptr;
+	KamataEngine::Sprite* bgSprite2_ = nullptr;
+	uint32_t bgTexHandle_ = 0;
+	float bgScrollX_ = 0.0f;
+	const float kScreenWidth_ = 1280.0f;
+	const float kScreenHeight_ = 720.0f;
+
+	KamataEngine::Model* skydomeModel_ = nullptr;
+	KamataEngine::WorldTransform skydomeTransform_;
+
+	ViewMode viewMode_ = ViewMode::kDepth;
+	GamePhase gamePhase_ = GamePhase::kNormal;
+	int modeTimer_ = 0;
+	const int kModeDuration_ = 600; // 約10秒（60fps想定）ごとに切り替え
+
+	const int kBossScoreStep_ = 1500; // スコアが1000超えるごとにボス出現
+	int nextBossScore_ = 1500;
+	int bossCount_ = 0;
+
+	KamataEngine::Vector3 targetCameraPos_ = {0.0f, 2.0f, -25.0f};
+
+	KamataEngine::Vector3 playerPos_ = {0.0f, 0.0f, 0.0f};
+	float playerRadius_ = 2.0f;
 	int hp_ = 3;
+	int maxHp_ = 3;
+	int exp_ = 0;
+	int maxExp_ = 100;
+	int level_ = 1;
 	int score_ = 0;
 
-	// 現在の吸収能力
 	SkillType currentSkill_ = SkillType::kNone;
-	int skillGauge_ = 0; // 能力の残り時間やゲージ用
+	int skillGauge_ = 0;
 
-	// エンティティ管理
-	std::vector<Bullet> bullets_;
-	std::vector<Enemy> enemies_;
+	std::vector<Bullet3D> bullets_;
+	std::vector<Enemy3D> enemies_;
+	std::vector<EnemyBullet3D> bossBullets_;
+	Boss3D boss_;
 	int spawnTimer_ = 0;
 	int shotCooldown_ = 0;
 
 	KamataEngine::Camera camera_;
 	KamataEngine::WorldTransform worldTransform_;
-	KamataEngine::Model* model_ = nullptr; // 自機・弾・敵すべて共通のcubeモデル
+	KamataEngine::Model* model_ = nullptr;             // プレイヤー用
+	KamataEngine::Model* playerBulletModel_ = nullptr; // プレイヤー弾用
+	KamataEngine::Model* enemyBulletModel_ = nullptr;  // 敵弾用
+	KamataEngine::Model* enemyModel_ = nullptr;        // 雑魚敵用（enemy2）
+	KamataEngine::Model* enemy3Model_ = nullptr;       // 奇行種用（enemy3）
+	KamataEngine::Model* enemy4Model_ = nullptr;       // 集団くねくね用（enemy4）
+	KamataEngine::Model* bossModel_ = nullptr;         // ボス用（book）
+
+	bool isDemoMode_ = false;
 };
 
-// クラス外の独立関数として宣言
 void UpdateWorldTransform(KamataEngine::WorldTransform& worldTransform);
