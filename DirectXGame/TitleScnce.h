@@ -8,6 +8,7 @@
 #include <KamataEngine.h>
 #include <audio/Audio.h>
 #include <vector>
+#include "SE.h"
 
 inline float EaseOutQuint(float t) { return 1.0f - powf(1.0f - t, 5.0f); }
 
@@ -77,4 +78,9 @@ private:
 	KamataEngine::Sprite* slideSprites_[kSlideCount] = {nullptr};
 
 	GameScene* backgroundGameScene_ = nullptr;
+	GameSeHandles seHandles_;
+
+	KamataEngine::Sprite* shutterTopSprite_ = nullptr;
+	KamataEngine::Sprite* shutterBottomSprite_ = nullptr;
+	static inline const float kShutterCloseDuration = 16.0f;
 };

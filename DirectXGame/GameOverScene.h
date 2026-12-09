@@ -3,8 +3,7 @@
 #include <2d/Sprite.h>
 #include <3d/Camera.h>
 #include <KamataEngine.h>
-
-using namespace KamataEngine;
+#include <cstdint>
 
 class GameOverScene {
 public:
@@ -25,13 +24,8 @@ private:
 	bool isFinished_ = false;
 	bool isRetrySelected_ = false;
 	bool isBackToTitle_ = false;
-	int selectedOption_ = 0;
 	int resultScore_ = 0;
 
-	uint32_t whiteTexture_ = 0;
-	uint32_t optionTexture_ = 0;
-
-	KamataEngine::Sprite* backgroundSprite_ = nullptr;
-	KamataEngine::Sprite* retrySprite_ = nullptr;
-	KamataEngine::Sprite* cursorSprite_ = nullptr;
+	uint32_t gameOverTexture_ = 0;
+	KamataEngine::Sprite* gameOverSprite_ = nullptr;
 };

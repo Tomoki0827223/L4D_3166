@@ -17,7 +17,7 @@ enum class Scene {
 } // namespace
 
 int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
-	KamataEngine::Initialize(L"L4361_シューティングサバイバー");
+	KamataEngine::Initialize(L"L4361_ネコサバイバー");
 
 	DirectXCommon* dxCommon = DirectXCommon::GetInstance();
 

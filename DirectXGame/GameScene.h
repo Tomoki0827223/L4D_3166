@@ -1,5 +1,7 @@
 #pragma once
 #include "KamataEngine.h"
+#include "SE.h"
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -15,8 +17,9 @@ enum class ViewMode {
 };
 
 enum class GamePhase {
-	kNormal, // 通常ウェーブ
-	kBoss,   // ボス戦フェーズ
+	kNormal,    // 通常ウェーブ（雑魚敵）
+	kBoss,      // ボスCAT戦フェーズ
+	kSuperBoss, // 超強力ボス戦フェーズ（全種類の敵も出現）
 };
 
 enum class EnemyType {
@@ -93,15 +96,29 @@ public:
 	bool IsGameOver() const { return hp_ <= 0; }
 	int GetScore() const { return score_; }
 
+	void StopBgm() { StopAllBgm(); }
+
 private:
+	enum class BgmType {
+		kNone,
+		kNormal,    // sentou1.wav
+		kBoss,      // sentouCAT.wav
+		kSuperBoss, // sentou444.wav
+	};
+
+	void UpdateBgm();
+	void StopAllBgm();
+
 	void UpdateViewMode();
 	void UpdatePlayer();
 	void FireShot();
 	void UpdateBullets();
+	void SpawnEnemyByType(EnemyType type, float offsetIndex = 0.0f, float baseCenter = 0.0f);
 	void UpdateEnemies();
 	void StartBossPhase();
+	void StartSuperBossPhase();
 	void UpdateBoss();
-	void FireBossShot();
+	void FireBossShot(bool isSuper);
 	void UpdateBossBullets();
 	void CheckAbsorbAndCollisions();
 	void ApplyTransform(KamataEngine::WorldTransform& wt, const KamataEngine::Vector3& pos, float scale);
@@ -111,15 +128,14 @@ private:
 	KamataEngine::Vector2 WorldToScreen(const KamataEngine::Vector3& worldPos);
 
 private:
-	static const int kScoreDigits_ = 6; // 表示する最大桁数
+	static const int kScoreDigits_ = 6;
 	uint32_t numberTexHandle_ = 0;
 	KamataEngine::Sprite* scoreSprites_[kScoreDigits_] = {nullptr};
 
-	// スコア下のHPバー・経験値バー（＋ボス戦中のボスHPバー）
-	uint32_t hpBgTexHandle_ = 0;    // HP.png（赤）
-	uint32_t hpFillTexHandle_ = 0;  // HPR.png（緑）
-	uint32_t expBgTexHandle_ = 0;   // exp.png（黄緑）
-	uint32_t expFillTexHandle_ = 0; // expR.png（青）
+	uint32_t hpBgTexHandle_ = 0;
+	uint32_t hpFillTexHandle_ = 0;
+	uint32_t expBgTexHandle_ = 0;
+	uint32_t expFillTexHandle_ = 0;
 
 	KamataEngine::Sprite* hpBarBg_ = nullptr;
 	KamataEngine::Sprite* hpBarFill_ = nullptr;
@@ -128,7 +144,6 @@ private:
 	KamataEngine::Sprite* bossHpBarBg_ = nullptr;
 	KamataEngine::Sprite* bossHpBarFill_ = nullptr;
 
-	// プレイヤー上部のポップアップ用スプライト
 	static const int kPopupDigits_ = 4;
 	KamataEngine::Sprite* popupSprites_[kPopupDigits_] = {nullptr};
 	std::vector<PlayerPopup> popups_;
@@ -146,11 +161,18 @@ private:
 	ViewMode viewMode_ = ViewMode::kDepth;
 	GamePhase gamePhase_ = GamePhase::kNormal;
 	int modeTimer_ = 0;
-	const int kModeDuration_ = 600; // 約10秒（60fps想定）ごとに切り替え
+	const int kModeDuration_ = 600;
 
-	const int kBossScoreStep_ = 1500; // スコアが1000超えるごとにボス出現
-	int nextBossScore_ = 1500;
+	// ボスCAT：10000スコアごとに20%の確率で出現
+	const int kBossScoreStep_ = 5000;
+	int nextBossRollScore_ = 5000;
+	const int kBossSpawnChancePercent_ = 80;
 	int bossCount_ = 0;
+
+	// 超強力ボス：25000スコアごとに降臨（全種類の敵も同時出現）
+	const int kSuperBossScoreStep_ = 10000;
+	int nextSuperBossScore_ = 10000;
+	bool isCurrentBossSuper_ = false;
 
 	KamataEngine::Vector3 targetCameraPos_ = {0.0f, 2.0f, -25.0f};
 
@@ -175,15 +197,27 @@ private:
 
 	KamataEngine::Camera camera_;
 	KamataEngine::WorldTransform worldTransform_;
-	KamataEngine::Model* model_ = nullptr;             // プレイヤー用
-	KamataEngine::Model* playerBulletModel_ = nullptr; // プレイヤー弾用
-	KamataEngine::Model* enemyBulletModel_ = nullptr;  // 敵弾用
-	KamataEngine::Model* enemyModel_ = nullptr;        // 雑魚敵用（enemy2）
-	KamataEngine::Model* enemy3Model_ = nullptr;       // 奇行種用（enemy3）
-	KamataEngine::Model* enemy4Model_ = nullptr;       // 集団くねくね用（enemy4）
-	KamataEngine::Model* bossModel_ = nullptr;         // ボス用（book）
+	KamataEngine::Model* model_ = nullptr;
+	KamataEngine::Model* playerBulletModel_ = nullptr;
+	KamataEngine::Model* enemyBulletModel_ = nullptr;
+	KamataEngine::Model* enemyModel_ = nullptr;
+	KamataEngine::Model* enemy3Model_ = nullptr;
+	KamataEngine::Model* enemy4Model_ = nullptr;
+	KamataEngine::Model* bossModel_ = nullptr;
 
 	bool isDemoMode_ = false;
+
+	GameSeHandles seHandles_;
+
+	// BGMハンドル・再生ハンドル管理
+	uint32_t bgmNormalSoundHandle_ = 0;
+	uint32_t bgmBossSoundHandle_ = 0;
+	uint32_t bgmSuperBossSoundHandle_ = 0;
+
+	uint32_t bgmNormalVoiceHandle_ = 0;
+	uint32_t bgmBossVoiceHandle_ = 0;
+	uint32_t bgmSuperBossVoiceHandle_ = 0;
+	BgmType currentBgmType_ = BgmType::kNone;
 };
 
 void UpdateWorldTransform(KamataEngine::WorldTransform& worldTransform);

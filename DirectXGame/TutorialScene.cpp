@@ -83,7 +83,7 @@ void TutorialScene::Update() {
 
 	case State::Active: { // ★波括弧を追加
 		// --- 決定操作 (Enterキー または Aボタン) ---
-		bool enterTrigger = input_->TriggerKey(DIK_RETURN);
+		bool enterTrigger = input_->TriggerKey(DIK_SPACE);
 		if (hasJoy && (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_A)) {
 			enterTrigger = true;
 		}
@@ -94,7 +94,7 @@ void TutorialScene::Update() {
 			loadingTimer_ = 0.0f;
 		}
 
-		if (input_->TriggerKey(DIK_SPACE)) {
+		if (input_->TriggerKey(DIK_0)) {
 			isBackToTitle_ = true;
 		}
 	}

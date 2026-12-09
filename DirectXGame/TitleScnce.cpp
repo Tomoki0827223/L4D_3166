@@ -6,6 +6,12 @@
 #include <string>
 
 TitleScnce::~TitleScnce() {
+
+	if (backgroundGameScene_) {
+		backgroundGameScene_->StopBgm();
+	}
+	delete titlemodel_;
+
 	delete titlemodel_;
 	delete titlemodelFont_;
 	delete TitleSkydome_;
@@ -13,6 +19,8 @@ TitleScnce::~TitleScnce() {
 	delete sprite2_;
 	delete sprite3_;
 	delete sprite4_;
+	delete shutterTopSprite_;
+	delete shutterBottomSprite_;
 	delete backgroundGameScene_;
 
 	for (int i = 0; i < kSlideCount; ++i) {
@@ -33,6 +41,10 @@ void TitleScnce::Initialize() {
 
 	textureHandle3_ = KamataEngine::TextureManager::Load("Title/HitEnter.png");
 	sprite3_ = KamataEngine::Sprite::Create(textureHandle3_, {0, 0});
+
+	uint32_t whiteTextureHandle = KamataEngine::TextureManager::Load("white1x1.png");
+
+	seHandles_.Load(audio_);
 
 	titleskydome.Initialize();
 	Camera_.Initialize();
@@ -67,9 +79,26 @@ void TitleScnce::Initialize() {
 		slideSprites_[i]->SetColor({1.0f, 1.0f, 1.0f, 1.0f});
 	}
 
+	const float kScreenW = 1280.0f;
+	const float kScreenH = 720.0f;
+	const float kHalfH = kScreenH * 0.5f;
+
+	shutterTopSprite_ = KamataEngine::Sprite::Create(whiteTextureHandle, {0.0f, -kHalfH}, {kScreenW, kHalfH});
+	if (shutterTopSprite_) {
+		shutterTopSprite_->SetAnchorPoint({0.0f, 0.0f});
+		shutterTopSprite_->SetColor({0.0f, 0.0f, 0.0f, 1.0f});
+	}
+
+	shutterBottomSprite_ = KamataEngine::Sprite::Create(whiteTextureHandle, {0.0f, kScreenH}, {kScreenW, kHalfH});
+	if (shutterBottomSprite_) {
+		shutterBottomSprite_->SetAnchorPoint({0.0f, 0.0f});
+		shutterBottomSprite_->SetColor({0.0f, 0.0f, 0.0f, 1.0f});
+	}
+
 	backgroundGameScene_ = new GameScene();
+	backgroundGameScene_->SetDemoMode(true);
 	backgroundGameScene_->Initialize();
-	backgroundGameScene_->SetDemoMode(true); // ★追加：デモモードON（UI非表示＆自機が勝手に動く）
+	backgroundGameScene_->StopBgm();
 }
 
 void TitleScnce::InitializeSprites() {
@@ -90,6 +119,7 @@ void TitleScnce::Update() {
 	}
 
 	switch (state_) {
+
 	case State::TitleScreen: {
 		bool startTrigger = input_->TriggerKey(DIK_RETURN);
 		if (hasJoy && (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_A)) {
@@ -97,6 +127,7 @@ void TitleScnce::Update() {
 		}
 
 		if (startTrigger) {
+			audio_->PlayWave(seHandles_.enter, false);
 			state_ = State::Transition;
 			transitionTimer_ = 0.0f;
 		}
@@ -118,45 +149,32 @@ void TitleScnce::Update() {
 	case State::Transition: {
 		transitionTimer_ += 1.0f;
 
-		int screenWidth = 1500;
-		int slideWidth = screenWidth / kSlideCount;
-		float screenCenterX = static_cast<float>(screenWidth) / 2.0f;
+		const float screenHeight = 720.0f;
+		const float halfHeight = screenHeight * 0.5f;
+		float t = std::clamp(transitionTimer_ / kShutterCloseDuration, 0.0f, 1.0f);
+		float t_eased = EaseOutQuint(t);
 
-		if (transitionTimer_ < kTransitionDuration + kSlideDuration * kSlideCount) {
-			for (int i = 0; i < kSlideCount; ++i) {
-				float startTime = kSlideDuration * i;
-				float slideElapsedTime = transitionTimer_ - startTime;
+		// 上シャッター：-360 → 0
+		if (shutterTopSprite_) {
+			float topY = -halfHeight + halfHeight * t_eased;
+			shutterTopSprite_->SetPosition({0.0f, topY});
+		}
 
-				if (slideElapsedTime >= 0.0f) {
-					float t = (std::min)(slideElapsedTime / kSlideDuration, 1.0f);
-					float t_eased = EaseOutQuint(t);
+		// 下シャッター：720 → 360
+		if (shutterBottomSprite_) {
+			float bottomY = screenHeight - halfHeight * t_eased;
+			shutterBottomSprite_->SetPosition({0.0f, bottomY});
+		}
 
-					float startX = -static_cast<float>(slideWidth);
-					float totalSlidesWidth = static_cast<float>(slideWidth * kSlideCount);
-					float centerStartX = screenCenterX - (totalSlidesWidth / 2.0f);
-					float endX_center = centerStartX + static_cast<float>(slideWidth * i);
+		if (sprite2_) {
+			float logoY = -screenHeight * (t_eased * 0.6f);
+			sprite2_->SetPosition({sprite2_->GetPosition().x, logoY});
+		}
+		if (sprite3_) {
+			sprite3_->SetColor({1.0f, 1.0f, 1.0f, std::max(0.0f, 1.0f - t * 2.0f)});
+		}
 
-					float currentX = startX * (1.0f - t_eased) + endX_center * t_eased;
-					slideSprites_[i]->SetPosition({currentX, 0.0f});
-				}
-			}
-
-			float t_total = transitionTimer_ / kTransitionDuration;
-
-			if (sprite2_) {
-				float startY = sprite2_->GetPosition().y;
-				float endY = -static_cast<float>(720);
-				float t_eased = EaseOutQuint(t_total);
-
-				float currentY = startY * (1.0f - t_eased) + endY * t_eased;
-				sprite2_->SetPosition({sprite2_->GetPosition().x, currentY});
-			}
-
-			if (sprite3_) {
-				sprite3_->SetColor({1.0f, 1.0f, 1.0f, (std::max)(0.0f, 1.0f - t_total)});
-			}
-
-		} else {
+		if (t >= 1.0f) {
 			state_ = State::Finished;
 			isFinished_ = true;
 		}
@@ -197,6 +215,12 @@ void TitleScnce::Draw() {
 			if (slideSprites_[i]) {
 				slideSprites_[i]->Draw();
 			}
+		}
+		if (shutterTopSprite_) {
+			shutterTopSprite_->Draw();
+		}
+		if (shutterBottomSprite_) {
+			shutterBottomSprite_->Draw();
 		}
 	}
 

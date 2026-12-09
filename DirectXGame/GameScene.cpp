@@ -9,6 +9,8 @@ using namespace KamataEngine;
 GameScene::GameScene() {}
 
 GameScene::~GameScene() {
+	StopAllBgm();
+
 	bullets_.clear();
 	enemies_.clear();
 	bossBullets_.clear();
@@ -59,13 +61,78 @@ GameScene::~GameScene() {
 	}
 }
 
+void GameScene::StopAllBgm() {
+	Audio* audio = Audio::GetInstance();
+	if (!audio) {
+		return;
+	}
+	if (bgmNormalVoiceHandle_ != 0) {
+		audio->StopWave(bgmNormalVoiceHandle_);
+		bgmNormalVoiceHandle_ = 0;
+	}
+	if (bgmBossVoiceHandle_ != 0) {
+		audio->StopWave(bgmBossVoiceHandle_);
+		bgmBossVoiceHandle_ = 0;
+	}
+	if (bgmSuperBossVoiceHandle_ != 0) {
+		audio->StopWave(bgmSuperBossVoiceHandle_);
+		bgmSuperBossVoiceHandle_ = 0;
+	}
+	currentBgmType_ = BgmType::kNone;
+}
+
+void GameScene::UpdateBgm() {
+	if (isDemoMode_) {
+		StopAllBgm();
+		return;
+	}
+
+	BgmType desiredType = BgmType::kNormal;
+	if (gamePhase_ == GamePhase::kSuperBoss) {
+		desiredType = BgmType::kSuperBoss;
+	} else if (gamePhase_ == GamePhase::kBoss) {
+		desiredType = BgmType::kBoss;
+	}
+
+	if (desiredType == currentBgmType_) {
+		return;
+	}
+
+	StopAllBgm();
+	Audio* audio = Audio::GetInstance();
+	if (!audio) {
+		return;
+	}
+
+	switch (desiredType) {
+	case BgmType::kNormal:
+		bgmNormalVoiceHandle_ = audio->PlayWave(bgmNormalSoundHandle_, true, 1.0f);
+		break;
+	case BgmType::kBoss:
+		bgmBossVoiceHandle_ = audio->PlayWave(bgmBossSoundHandle_, true, 1.0f);
+		break;
+	case BgmType::kSuperBoss:
+		bgmSuperBossVoiceHandle_ = audio->PlayWave(bgmSuperBossSoundHandle_, true, 1.0f);
+		break;
+	default:
+		break;
+	}
+	currentBgmType_ = desiredType;
+}
+
 void GameScene::Initialize() {
+	std::srand(static_cast<unsigned int>(std::time(nullptr)));
+
+	StopAllBgm(); // ★ 再スタートや再初期化の前に必ず前のBGMを止める
+
 	std::srand(static_cast<unsigned int>(std::time(nullptr)));
 
 	viewMode_ = ViewMode::kDepth;
 	gamePhase_ = GamePhase::kNormal;
 	modeTimer_ = 0;
-	nextBossScore_ = kBossScoreStep_;
+	nextBossRollScore_ = kBossScoreStep_;
+	nextSuperBossScore_ = kSuperBossScoreStep_;
+	isCurrentBossSuper_ = false;
 	bossCount_ = 0;
 	targetCameraPos_ = {0.0f, 2.0f, -25.0f};
 
@@ -97,7 +164,6 @@ void GameScene::Initialize() {
 	model_ = Model::CreateFromOBJ("cat");
 	ApplyTransform(worldTransform_, playerPos_, 1.5f);
 
-	// プレイヤー弾・敵弾のモデル読み込み（別OBJを使う場合はここを変更）
 	delete playerBulletModel_;
 	playerBulletModel_ = Model::CreateFromOBJ("Bullet");
 
@@ -114,7 +180,7 @@ void GameScene::Initialize() {
 	enemy3Model_ = Model::CreateFromOBJ("enemy3");
 
 	delete enemy4Model_;
-	enemy4Model_ = Model::CreateFromOBJ("cube");
+	enemy4Model_ = Model::CreateFromOBJ("Minion");
 
 	bgTexHandle_ = TextureManager::Load("scroll_bg.png");
 	bgSprite1_ = Sprite::Create(bgTexHandle_, {0.0f, 0.0f});
@@ -142,7 +208,6 @@ void GameScene::Initialize() {
 		scoreSprites_[i]->SetSize({digitWidth, digitHeight});
 	}
 
-	// スコア下にHPバー・経験値バー・ボスHPバーを配置
 	hpBgTexHandle_ = TextureManager::Load("HP.png");
 	hpFillTexHandle_ = TextureManager::Load("HPR.png");
 	expBgTexHandle_ = TextureManager::Load("exp.png");
@@ -176,6 +241,16 @@ void GameScene::Initialize() {
 		popupSprites_[i] = Sprite::Create(numberTexHandle_, {0.0f, 0.0f});
 		popupSprites_[i]->SetSize({20.0f, 30.0f});
 	}
+
+	Audio* audio = Audio::GetInstance();
+	seHandles_.Load(audio);
+	if (audio) {
+		bgmNormalSoundHandle_ = audio->LoadWave("audio/bgm/sentou1.wav");
+		bgmBossSoundHandle_ = audio->LoadWave("audio/bgm/sentouCAT.wav");
+		bgmSuperBossSoundHandle_ = audio->LoadWave("audio/bgm/sentou444.wav");
+	}
+	currentBgmType_ = BgmType::kNone;
+	UpdateBgm();
 }
 
 void GameScene::ApplyTransform(WorldTransform& wt, const Vector3& pos, float scale) {
@@ -289,8 +364,8 @@ void GameScene::UpdateViewMode() {
 
 void GameScene::StartBossPhase() {
 	gamePhase_ = GamePhase::kBoss;
+	isCurrentBossSuper_ = false;
 	bossCount_++;
-	nextBossScore_ += kBossScoreStep_;
 
 	enemies_.clear();
 	bossBullets_.clear();
@@ -314,6 +389,46 @@ void GameScene::StartBossPhase() {
 	boss_.worldTransform = std::make_unique<WorldTransform>();
 	boss_.worldTransform->Initialize();
 	ApplyTransform(*boss_.worldTransform, boss_.pos, boss_.scale);
+
+	UpdateBgm();
+}
+
+void GameScene::StartSuperBossPhase() {
+	gamePhase_ = GamePhase::kSuperBoss;
+	isCurrentBossSuper_ = true;
+	bossCount_++;
+
+	bossBullets_.clear();
+
+	boss_.isActive = true;
+	boss_.maxHp = 160 + (bossCount_ - 1) * 40;
+	boss_.hp = boss_.maxHp;
+	boss_.moveTimer = 0;
+	boss_.shotTimer = 15;
+	boss_.scale = 4.8f;
+	boss_.radius = 5.2f;
+
+	if (viewMode_ == ViewMode::kDepth) {
+		boss_.homePos = {0.0f, 2.0f, 30.0f};
+		boss_.pos = {0.0f, 2.0f, 68.0f};
+	} else {
+		boss_.homePos = {11.0f, 0.0f, 0.0f};
+		boss_.pos = {30.0f, 0.0f, 0.0f};
+	}
+
+	boss_.worldTransform = std::make_unique<WorldTransform>();
+	boss_.worldTransform->Initialize();
+	ApplyTransform(*boss_.worldTransform, boss_.pos, boss_.scale);
+
+	// 超強力ボス戦開始時に今までの全種類の敵を出現させる
+	const EnemyType allTypes[5] = {
+	    EnemyType::kNormal, EnemyType::kWave, EnemyType::kFast, EnemyType::kEccentric, EnemyType::kTank,
+	};
+	for (int i = 0; i < 5; ++i) {
+		SpawnEnemyByType(allTypes[i], static_cast<float>(i - 2) * 3.0f, 0.0f);
+	}
+
+	UpdateBgm();
 }
 
 void GameScene::UpdateBoss() {
@@ -323,8 +438,13 @@ void GameScene::UpdateBoss() {
 
 	boss_.moveTimer++;
 
-	float swayX = std::sin(static_cast<float>(boss_.moveTimer) * 0.035f) * 8.5f;
-	float swayY = std::cos(static_cast<float>(boss_.moveTimer) * 0.05f) * 3.5f;
+	float swaySpeedX = isCurrentBossSuper_ ? 0.065f : 0.035f;
+	float swaySpeedY = isCurrentBossSuper_ ? 0.085f : 0.05f;
+	float swayAmpX = isCurrentBossSuper_ ? 11.0f : 8.5f;
+	float swayAmpY = isCurrentBossSuper_ ? 5.0f : 3.5f;
+
+	float swayX = std::sin(static_cast<float>(boss_.moveTimer) * swaySpeedX) * swayAmpX;
+	float swayY = std::cos(static_cast<float>(boss_.moveTimer) * swaySpeedY) * swayAmpY;
 
 	Vector3 desiredPos = boss_.homePos;
 	if (viewMode_ == ViewMode::kDepth) {
@@ -332,26 +452,27 @@ void GameScene::UpdateBoss() {
 		desiredPos.y += swayY;
 	} else {
 		desiredPos.y += swayY * 1.4f;
-		desiredPos.x += std::sin(static_cast<float>(boss_.moveTimer) * 0.03f) * 2.0f;
+		desiredPos.x += std::sin(static_cast<float>(boss_.moveTimer) * 0.05f) * 2.5f;
 	}
 
-	boss_.pos.x += (desiredPos.x - boss_.pos.x) * 0.06f;
-	boss_.pos.y += (desiredPos.y - boss_.pos.y) * 0.06f;
-	boss_.pos.z += (desiredPos.z - boss_.pos.z) * 0.06f;
+	float followRate = isCurrentBossSuper_ ? 0.10f : 0.06f;
+	boss_.pos.x += (desiredPos.x - boss_.pos.x) * followRate;
+	boss_.pos.y += (desiredPos.y - boss_.pos.y) * followRate;
+	boss_.pos.z += (desiredPos.z - boss_.pos.z) * followRate;
 
-	int shotInterval = (boss_.hp <= boss_.maxHp / 2) ? 42 : 65;
+	int shotInterval = isCurrentBossSuper_ ? 24 : ((boss_.hp <= boss_.maxHp / 2) ? 42 : 65);
 	boss_.shotTimer++;
 	if (boss_.shotTimer >= shotInterval) {
 		boss_.shotTimer = 0;
-		FireBossShot();
+		FireBossShot(isCurrentBossSuper_);
 	}
 
-	boss_.worldTransform->rotation_.y += 0.025f;
-	boss_.worldTransform->rotation_.x += 0.01f;
+	boss_.worldTransform->rotation_.y += isCurrentBossSuper_ ? 0.05f : 0.025f;
+	boss_.worldTransform->rotation_.x += isCurrentBossSuper_ ? 0.025f : 0.01f;
 	ApplyTransform(*boss_.worldTransform, boss_.pos, boss_.scale);
 }
 
-void GameScene::FireBossShot() {
+void GameScene::FireBossShot(bool isSuper) {
 	float dx = playerPos_.x - boss_.pos.x;
 	float dy = playerPos_.y - boss_.pos.y;
 	float dz = playerPos_.z - boss_.pos.z;
@@ -360,14 +481,16 @@ void GameScene::FireBossShot() {
 		return;
 	}
 
-	float speed = (viewMode_ == ViewMode::kDepth) ? 0.85f : 0.65f;
+	float speed = isSuper ? ((viewMode_ == ViewMode::kDepth) ? 1.25f : 0.95f) : ((viewMode_ == ViewMode::kDepth) ? 0.85f : 0.65f);
 	Vector3 baseDir = {dx / len, dy / len, dz / len};
 
-	float angles[3] = {-0.18f, 0.0f, 0.18f};
-	for (float ang : angles) {
+	const float normalAngles[3] = {-0.18f, 0.0f, 0.18f};
+	const float superAngles[5] = {-0.34f, -0.17f, 0.0f, 0.17f, 0.34f};
+
+	auto spawnBulletWithAngle = [&](float ang) {
 		EnemyBullet3D eb;
 		eb.pos = boss_.pos;
-		eb.radius = 1.1f;
+		eb.radius = isSuper ? 1.3f : 1.1f;
 		eb.isActive = true;
 
 		float cosA = std::cos(ang);
@@ -384,8 +507,18 @@ void GameScene::FireBossShot() {
 
 		eb.worldTransform = std::make_unique<WorldTransform>();
 		eb.worldTransform->Initialize();
-		ApplyTransform(*eb.worldTransform, eb.pos, 0.8f);
+		ApplyTransform(*eb.worldTransform, eb.pos, isSuper ? 1.05f : 0.8f);
 		bossBullets_.push_back(std::move(eb));
+	};
+
+	if (isSuper) {
+		for (float ang : superAngles) {
+			spawnBulletWithAngle(ang);
+		}
+	} else {
+		for (float ang : normalAngles) {
+			spawnBulletWithAngle(ang);
+		}
 	}
 }
 
@@ -410,17 +543,38 @@ void GameScene::UpdateBossBullets() {
 }
 
 void GameScene::Update() {
-	if (gamePhase_ == GamePhase::kNormal && score_ >= nextBossScore_) {
-		StartBossPhase();
+	if (!isDemoMode_ && gamePhase_ == GamePhase::kNormal) {
+		// 1. 超強力ボス（25000スコアごと）の出現判定
+		if (score_ >= nextSuperBossScore_) {
+			while (nextSuperBossScore_ <= score_) {
+				nextSuperBossScore_ += kSuperBossScoreStep_;
+			}
+			StartSuperBossPhase();
+		} else if (score_ >= nextBossRollScore_) {
+			// 2. ボスCAT（10000スコアごと・20%の確率）の抽選
+			while (nextBossRollScore_ <= score_) {
+				nextBossRollScore_ += kBossScoreStep_;
+			}
+			int roll = std::rand() % 100;
+			if (roll < kBossSpawnChancePercent_) {
+				StartBossPhase();
+			}
+		}
 	}
 
+	UpdateBgm();
 	UpdateViewMode();
 	UpdatePlayer();
 	UpdateBullets();
 
 	if (gamePhase_ == GamePhase::kNormal) {
 		UpdateEnemies();
-	} else {
+	} else if (gamePhase_ == GamePhase::kBoss) {
+		UpdateBoss();
+		UpdateBossBullets();
+	} else if (gamePhase_ == GamePhase::kSuperBoss) {
+		// 超強力ボス戦中はボス＆全種類の雑魚敵が同時に動く
+		UpdateEnemies();
 		UpdateBoss();
 		UpdateBossBullets();
 	}
@@ -450,9 +604,8 @@ void GameScene::Update() {
 		UpdateWorldTransform(skydomeTransform_);
 	}
 
-	// 横スクロール時はモデルを右向き（Y軸回転）にし、奥行き時は正面（0）に固定
 	if (viewMode_ == ViewMode::kSideScroll) {
-		worldTransform_.rotation_ = {0.0f, 1.5708f, 0.0f}; // 約 +90度（逆向きなら -1.5708f）
+		worldTransform_.rotation_ = {0.0f, 1.5708f, 0.0f};
 	} else {
 		worldTransform_.rotation_ = {0.0f, 0.0f, 0.0f};
 	}
@@ -462,7 +615,6 @@ void GameScene::Update() {
 }
 
 void GameScene::UpdatePlayer() {
-	// デモモード：勝手に動いて弾を撃つ
 	if (isDemoMode_) {
 		float t = static_cast<float>(modeTimer_) * 0.04f;
 		if (viewMode_ == ViewMode::kDepth) {
@@ -485,21 +637,61 @@ void GameScene::UpdatePlayer() {
 
 	Input* input = Input::GetInstance();
 
+	XINPUT_STATE joyState{};
+	bool hasJoy = input->GetJoystickState(0, joyState);
+
 	float moveSpeedX = (viewMode_ == ViewMode::kDepth) ? 0.30f : 0.32f;
 	float moveSpeedY = (viewMode_ == ViewMode::kDepth) ? 0.28f : 0.32f;
 
+	float moveX = 0.0f;
+	float moveY = 0.0f;
+
 	if (input->PushKey(DIK_A) || input->PushKey(DIK_LEFT)) {
-		playerPos_.x -= moveSpeedX;
+		moveX -= 1.0f;
 	}
 	if (input->PushKey(DIK_D) || input->PushKey(DIK_RIGHT)) {
-		playerPos_.x += moveSpeedX;
+		moveX += 1.0f;
 	}
 	if (input->PushKey(DIK_W) || input->PushKey(DIK_UP)) {
-		playerPos_.y += moveSpeedY;
+		moveY += 1.0f;
 	}
 	if (input->PushKey(DIK_S) || input->PushKey(DIK_DOWN)) {
-		playerPos_.y -= moveSpeedY;
+		moveY -= 1.0f;
 	}
+
+	if (hasJoy) {
+		if (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) {
+			moveX -= 1.0f;
+		}
+		if (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) {
+			moveX += 1.0f;
+		}
+		if (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP) {
+			moveY += 1.0f;
+		}
+		if (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) {
+			moveY -= 1.0f;
+		}
+
+		float thumbLX = static_cast<float>(joyState.Gamepad.sThumbLX);
+		float thumbLY = static_cast<float>(joyState.Gamepad.sThumbLY);
+		const float deadZone = static_cast<float>(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+
+		if (std::abs(thumbLX) > deadZone) {
+			float normX = (std::abs(thumbLX) - deadZone) / (32767.0f - deadZone);
+			moveX += (thumbLX > 0.0f) ? normX : -normX;
+		}
+		if (std::abs(thumbLY) > deadZone) {
+			float normY = (std::abs(thumbLY) - deadZone) / (32767.0f - deadZone);
+			moveY += (thumbLY > 0.0f) ? normY : -normY;
+		}
+	}
+
+	moveX = std::clamp(moveX, -1.0f, 1.0f);
+	moveY = std::clamp(moveY, -1.0f, 1.0f);
+
+	playerPos_.x += moveX * moveSpeedX;
+	playerPos_.y += moveY * moveSpeedY;
 
 	playerPos_.z += (0.0f - playerPos_.z) * 0.2f;
 
@@ -522,11 +714,17 @@ void GameScene::UpdatePlayer() {
 		shotCooldown_--;
 	}
 
-	if ((input->PushKey(DIK_Z) || input->PushKey(DIK_SPACE)) && shotCooldown_ <= 0) {
+	bool shotInput = input->PushKey(DIK_Z) || input->PushKey(DIK_SPACE);
+	if (hasJoy) {
+		if ((joyState.Gamepad.wButtons & XINPUT_GAMEPAD_A) || (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) || (joyState.Gamepad.bRightTrigger > 30)) {
+			shotInput = true;
+		}
+	}
+
+	if (shotInput && shotCooldown_ <= 0) {
 		FireShot();
 	}
 
-	// デバッグ用：Hキーを押した瞬間に最大HPと現在HPを1増やす
 	static bool prevDebugHpKey = false;
 	bool isDebugHpKey = input->PushKey(DIK_H);
 	if (isDebugHpKey && !prevDebugHpKey) {
@@ -534,12 +732,14 @@ void GameScene::UpdatePlayer() {
 		hp_ = (std::min)(maxHp_, hp_ + 1);
 	}
 	prevDebugHpKey = isDebugHpKey;
-
-
 }
 
 void GameScene::FireShot() {
 	shotCooldown_ = 10;
+
+	if (!isDemoMode_) {
+		Audio::GetInstance()->PlayWave(seHandles_.shot, false, 0.2f);
+	}
 
 	auto addBullet = [&](const Vector3& pos, const Vector3& vel, float radius, float scale) {
 		Bullet3D b;
@@ -606,6 +806,58 @@ void GameScene::UpdateBullets() {
 	}
 }
 
+void GameScene::SpawnEnemyByType(EnemyType type, float offsetIndex, float baseCenter) {
+	Enemy3D e;
+	e.isActive = true;
+	e.type = type;
+	e.hp = 1;
+	e.moveTimer = static_cast<int>(std::abs(offsetIndex)) * 10;
+	e.actionTimer = 0;
+	e.dropSkill = ((std::rand() % 2) == 0) ? SkillType::kSpread : SkillType::kBeam;
+
+	if (type == EnemyType::kNormal) {
+		e.scale = 1.4f;
+		e.radius = 2.0f;
+	} else if (type == EnemyType::kWave) {
+		e.scale = 1.3f;
+		e.radius = 1.9f;
+	} else if (type == EnemyType::kFast) {
+		e.scale = 1.0f;
+		e.radius = 1.5f;
+	} else if (type == EnemyType::kEccentric) {
+		e.scale = 1.35f;
+		e.radius = 1.9f;
+	} else {
+		// kTank
+		e.scale = 1.35f;
+		e.radius = 1.9f;
+	}
+
+	if (viewMode_ == ViewMode::kDepth) {
+		float randX = -14.0f + static_cast<float>(std::rand() % 29);
+		float xOffset = std::clamp(((baseCenter != 0.0f) ? baseCenter : randX) + offsetIndex, -15.0f, 15.0f);
+		float yOffset = -8.0f + static_cast<float>(std::rand() % 17);
+		float speedZ = (e.type == EnemyType::kFast) ? -0.85f : (e.type == EnemyType::kEccentric ? -0.45f : -0.5f);
+		e.pos = {xOffset, yOffset, 50.0f + std::abs(offsetIndex) * 1.2f};
+		e.baseX = xOffset;
+		e.baseY = yOffset;
+		e.vel = {0.0f, 0.0f, speedZ};
+	} else {
+		float randY = -8.5f + static_cast<float>(std::rand() % 18);
+		float yOffset = std::clamp(((baseCenter != 0.0f) ? baseCenter : randY) + offsetIndex, -8.5f, 8.5f);
+		float speedX = (e.type == EnemyType::kFast) ? -0.52f : (e.type == EnemyType::kEccentric ? -0.26f : -0.28f);
+		e.pos = {18.0f + std::abs(offsetIndex) * 1.2f, yOffset, 0.0f};
+		e.baseX = 18.0f;
+		e.baseY = yOffset;
+		e.vel = {speedX, 0.0f, 0.0f};
+	}
+
+	e.worldTransform = std::make_unique<WorldTransform>();
+	e.worldTransform->Initialize();
+	ApplyTransform(*e.worldTransform, e.pos, e.scale);
+	enemies_.push_back(std::move(e));
+}
+
 void GameScene::UpdateEnemies() {
 	if (viewMode_ == ViewMode::kSideScroll) {
 		bgScrollX_ -= 4.0f;
@@ -613,102 +865,47 @@ void GameScene::UpdateEnemies() {
 			bgScrollX_ += kScreenWidth_;
 		}
 	}
+
 	bgSprite1_->SetPosition({bgScrollX_, 0.0f});
 	bgSprite2_->SetPosition({bgScrollX_ + kScreenWidth_, 0.0f});
 
 	Input* input = Input::GetInstance();
-	bool isAbsorbing = !isDemoMode_ && (input->PushKey(DIK_X) || input->PushKey(DIK_LSHIFT));
+	XINPUT_STATE joyState{};
+	bool hasJoy = input->GetJoystickState(0, joyState);
+	bool padAbsorb = hasJoy && ((joyState.Gamepad.wButtons & XINPUT_GAMEPAD_X) || (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) || (joyState.Gamepad.bLeftTrigger > 30));
+	bool isAbsorbing = !isDemoMode_ && (input->PushKey(DIK_X) || input->PushKey(DIK_LSHIFT) || padAbsorb);
 
 	spawnTimer_++;
-	if (spawnTimer_ >= 45) {
+	int spawnInterval = (gamePhase_ == GamePhase::kSuperBoss) ? 35 : 45;
+
+	if (spawnTimer_ >= spawnInterval) {
 		spawnTimer_ = 0;
 
-		int typeRoll = std::rand() % 5;
-
-		// enemy4：3体集団でくねくねしながら迫る
-		if (typeRoll == 4) {
-			const int groupCount = 3;
-			float baseCenter = (viewMode_ == ViewMode::kDepth) ? (-10.0f + static_cast<float>(std::rand() % 21)) : (-5.0f + static_cast<float>(std::rand() % 11));
-
-			for (int i = 0; i < groupCount; ++i) {
-				Enemy3D e;
-				e.isActive = true;
-				e.type = EnemyType::kTank;
-				e.hp = 1;
-				e.moveTimer = i * 10;
-				e.actionTimer = 0;
-				e.scale = 1.35f;
-				e.radius = 1.9f;
-				e.dropSkill = ((std::rand() % 2) == 0) ? SkillType::kSpread : SkillType::kBeam;
-
-				if (viewMode_ == ViewMode::kDepth) {
-					float xOffset = std::clamp(baseCenter + static_cast<float>(i - 1) * 3.2f, -15.0f, 15.0f);
-					float yOffset = -3.0f + static_cast<float>(i - 1) * 2.0f;
-					e.pos = {xOffset, yOffset, 50.0f + static_cast<float>(i) * 3.5f};
-					e.baseX = xOffset;
-					e.baseY = yOffset;
-					e.vel = {0.0f, 0.0f, -0.55f};
-				} else {
-					float yOffset = std::clamp(baseCenter + static_cast<float>(i - 1) * 3.0f, -8.0f, 8.0f);
-					e.pos = {18.0f + static_cast<float>(i) * 3.5f, yOffset, 0.0f};
-					e.baseX = 18.0f;
-					e.baseY = yOffset;
-					e.vel = {-0.34f, 0.0f, 0.0f};
-				}
-
-				e.worldTransform = std::make_unique<WorldTransform>();
-				e.worldTransform->Initialize();
-				ApplyTransform(*e.worldTransform, e.pos, e.scale);
-				enemies_.push_back(std::move(e));
+		if (gamePhase_ == GamePhase::kSuperBoss) {
+			// 超強力ボス戦中：今までの全5種類の敵を毎回出現させる
+			const EnemyType allTypes[5] = {
+			    EnemyType::kNormal, EnemyType::kWave, EnemyType::kFast, EnemyType::kEccentric, EnemyType::kTank,
+			};
+			for (int i = 0; i < 5; ++i) {
+				SpawnEnemyByType(allTypes[i], static_cast<float>(i - 2) * 2.5f, 0.0f);
 			}
 		} else {
-			Enemy3D e;
-			e.isActive = true;
-			e.hp = 1;
-			e.moveTimer = 0;
-			e.actionTimer = 0;
-			e.dropSkill = ((std::rand() % 2) == 0) ? SkillType::kSpread : SkillType::kBeam;
-
-			if (typeRoll == 0) {
-				e.type = EnemyType::kNormal;
-				e.scale = 1.4f;
-				e.radius = 2.0f;
+			int typeRoll = std::rand() % 5;
+			if (typeRoll == 4) {
+				const int groupCount = 3;
+				float baseCenter = (viewMode_ == ViewMode::kDepth) ? (-10.0f + static_cast<float>(std::rand() % 21)) : (-5.0f + static_cast<float>(std::rand() % 11));
+				for (int i = 0; i < groupCount; ++i) {
+					SpawnEnemyByType(EnemyType::kTank, static_cast<float>(i - 1) * 3.2f, baseCenter);
+				}
+			} else if (typeRoll == 0) {
+				SpawnEnemyByType(EnemyType::kNormal);
 			} else if (typeRoll == 1) {
-				e.type = EnemyType::kWave;
-				e.scale = 1.3f;
-				e.radius = 1.9f;
+				SpawnEnemyByType(EnemyType::kWave);
 			} else if (typeRoll == 2) {
-				e.type = EnemyType::kFast;
-				e.scale = 1.0f;
-				e.radius = 1.5f;
+				SpawnEnemyByType(EnemyType::kFast);
 			} else {
-				// enemy3：ワープ系奇行種
-				e.type = EnemyType::kEccentric;
-				e.scale = 1.35f;
-				e.radius = 1.9f;
+				SpawnEnemyByType(EnemyType::kEccentric);
 			}
-
-			if (viewMode_ == ViewMode::kDepth) {
-				float xOffset = -14.0f + static_cast<float>(std::rand() % 29);
-				float yOffset = -8.0f + static_cast<float>(std::rand() % 17);
-				float speedZ = (e.type == EnemyType::kFast) ? -0.85f : (e.type == EnemyType::kEccentric ? -0.45f : -0.5f);
-				e.pos = {xOffset, yOffset, 50.0f};
-				e.baseX = xOffset;
-				e.baseY = yOffset;
-				e.vel = {0.0f, 0.0f, speedZ};
-			} else {
-				float yOffset = -8.5f + static_cast<float>(std::rand() % 18);
-				float speedX = (e.type == EnemyType::kFast) ? -0.52f : (e.type == EnemyType::kEccentric ? -0.26f : -0.28f);
-				e.pos = {18.0f, yOffset, 0.0f};
-				e.baseX = 18.0f;
-				e.baseY = yOffset;
-				e.vel = {speedX, 0.0f, 0.0f};
-			}
-
-			e.worldTransform = std::make_unique<WorldTransform>();
-			e.worldTransform->Initialize();
-			ApplyTransform(*e.worldTransform, e.pos, e.scale);
-			enemies_.push_back(std::move(e));
 		}
 	}
 
@@ -744,10 +941,12 @@ void GameScene::UpdateEnemies() {
 					e.pos.y = e.baseY + waveOffset;
 				}
 			} else if (e.type == EnemyType::kEccentric) {
-				// enemy3：一定間隔でワープ
 				e.actionTimer++;
 				if (e.actionTimer >= 40) {
 					e.actionTimer = 0;
+					if (!isDemoMode_) {
+						Audio::GetInstance()->PlayWave(seHandles_.warp, false, 0.85f);
+					}
 					if (viewMode_ == ViewMode::kDepth) {
 						float warpX = -14.0f + static_cast<float>(std::rand() % 29);
 						float warpY = -8.0f + static_cast<float>(std::rand() % 17);
@@ -760,7 +959,6 @@ void GameScene::UpdateEnemies() {
 					}
 				}
 			} else if (e.type == EnemyType::kTank) {
-				// enemy4：集団でくねくねしながら迫る
 				float t = static_cast<float>(e.moveTimer) * 0.12f;
 				if (viewMode_ == ViewMode::kDepth) {
 					e.pos.x += std::sin(t) * 0.45f;
@@ -791,6 +989,7 @@ void GameScene::UpdateEnemies() {
 }
 
 void GameScene::CheckAbsorbAndCollisions() {
+	// プレイヤー弾 vs 雑魚敵
 	for (auto& b : bullets_) {
 		if (!b.isActive)
 			continue;
@@ -807,6 +1006,9 @@ void GameScene::CheckAbsorbAndCollisions() {
 				e.hp--;
 				if (e.hp <= 0) {
 					e.isActive = false;
+					if (!isDemoMode_) {
+						Audio::GetInstance()->PlayWave(seHandles_.enemyDie, false, 0.9f);
+					}
 					int gainedExp = (e.type == EnemyType::kFast) ? 35 : (e.type == EnemyType::kTank ? 30 : 25);
 					score_ += (e.type == EnemyType::kFast) ? 150 : (e.type == EnemyType::kTank ? 120 : 100);
 					GainExp(gainedExp);
@@ -816,6 +1018,7 @@ void GameScene::CheckAbsorbAndCollisions() {
 		}
 	}
 
+	// プレイヤー弾 vs ボス（ボスCAT / 超強力ボス）
 	if (boss_.isActive) {
 		for (auto& b : bullets_) {
 			if (!b.isActive) {
@@ -828,26 +1031,31 @@ void GameScene::CheckAbsorbAndCollisions() {
 			if (dx * dx + dy * dy + dz * dz <= rSum * rSum) {
 				b.isActive = false;
 				boss_.hp--;
-				score_ += 50;
+				score_ += isCurrentBossSuper_ ? 100 : 50;
 
 				if (boss_.hp <= 0) {
 					boss_.hp = 0;
 					boss_.isActive = false;
 					bossBullets_.clear();
+					if (isCurrentBossSuper_) {
+						enemies_.clear();
+					}
 					gamePhase_ = GamePhase::kNormal;
-					score_ += 500;
+					isCurrentBossSuper_ = false;
+					score_ += isCurrentBossSuper_ ? 2000 : 500;
 					GainExp(80);
 					popups_.push_back({80, 0, 60, -45.0f, true});
-
-					while (nextBossScore_ <= score_) {
-						nextBossScore_ += kBossScoreStep_;
-					}
+					UpdateBgm();
 				}
 			}
 		}
 	}
 
-	bool isAbsorbing = !isDemoMode_ && (Input::GetInstance()->PushKey(DIK_X) || Input::GetInstance()->PushKey(DIK_LSHIFT));
+	Input* input = Input::GetInstance();
+	XINPUT_STATE joyState{};
+	bool hasJoy = input->GetJoystickState(0, joyState);
+	bool padAbsorb = hasJoy && ((joyState.Gamepad.wButtons & XINPUT_GAMEPAD_X) || (joyState.Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) || (joyState.Gamepad.bLeftTrigger > 30));
+	bool isAbsorbing = !isDemoMode_ && (input->PushKey(DIK_X) || input->PushKey(DIK_LSHIFT) || padAbsorb);
 
 	for (auto& e : enemies_) {
 		if (!e.isActive)
@@ -868,6 +1076,7 @@ void GameScene::CheckAbsorbAndCollisions() {
 				popups_.push_back({20, 0, 45, -36.0f, true});
 			} else if (!isDemoMode_) {
 				hp_ = (std::max)(0, hp_ - 1);
+				Audio::GetInstance()->PlayWave(seHandles_.damage, false, 1.0f);
 				popups_.push_back({hp_, 0, 50, -42.0f, false});
 			}
 		}
@@ -889,6 +1098,7 @@ void GameScene::CheckAbsorbAndCollisions() {
 				popups_.push_back({10, 0, 40, -34.0f, true});
 			} else if (!isDemoMode_) {
 				hp_ = (std::max)(0, hp_ - 1);
+				Audio::GetInstance()->PlayWave(seHandles_.damage, false, 1.0f);
 				popups_.push_back({hp_, 0, 50, -42.0f, false});
 			}
 		}
@@ -901,6 +1111,7 @@ void GameScene::CheckAbsorbAndCollisions() {
 		float rSum = playerRadius_ + boss_.radius;
 		if (dx * dx + dy * dy + dz * dz <= rSum * rSum) {
 			hp_ = (std::max)(0, hp_ - 1);
+			Audio::GetInstance()->PlayWave(seHandles_.damage, false, 1.0f);
 			popups_.push_back({hp_, 0, 50, -42.0f, false});
 		}
 	}
@@ -924,10 +1135,8 @@ void GameScene::Draw() {
 		skydomeModel_->Draw(skydomeTransform_, camera_);
 	}
 
-	// 自機
 	model_->Draw(worldTransform_, camera_);
 
-	// プレイヤー弾
 	Model* drawPlayerBulletModel = (playerBulletModel_ != nullptr) ? playerBulletModel_ : model_;
 	for (const auto& b : bullets_) {
 		if (b.isActive && b.worldTransform) {
@@ -935,7 +1144,6 @@ void GameScene::Draw() {
 		}
 	}
 
-	// 雑魚敵（種別ごとにモデル切り替え）
 	for (const auto& e : enemies_) {
 		if (e.isActive && e.worldTransform) {
 			Model* targetModel = enemyModel_;
@@ -951,13 +1159,11 @@ void GameScene::Draw() {
 		}
 	}
 
-	// ボス
 	if (boss_.isActive && boss_.worldTransform) {
 		Model* drawBossModel = (bossModel_ != nullptr) ? bossModel_ : model_;
 		drawBossModel->Draw(*boss_.worldTransform, camera_);
 	}
 
-	// 敵弾
 	Model* drawEnemyBulletModel = (enemyBulletModel_ != nullptr) ? enemyBulletModel_ : model_;
 	for (const auto& eb : bossBullets_) {
 		if (eb.isActive && eb.worldTransform) {
@@ -991,7 +1197,6 @@ void GameScene::Draw() {
 		}
 	}
 
-	// デモモード中は左上のスコア・HP/EXPバー・ポップアップを描画しない
 	if (!isDemoMode_) {
 		Sprite::PreDraw(nullptr, Sprite::BlendMode::kNormal);
 
